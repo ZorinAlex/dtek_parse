@@ -9,6 +9,7 @@ import { TelegramService } from "./telegramService";
 import { logger } from "./logger";
 import { PersistedSchedules, ProcessedSchedule } from "./types";
 import fs from "fs-extra";
+import packageJson from "../package.json";
 
 const client = new DtekClient();
 const parser = new ScheduleParser();
@@ -193,6 +194,8 @@ function areSchedulesEqual(a: ProcessedSchedule, b: ProcessedSchedule): boolean 
 }
 
 function bootstrap(): void {
+  logger.info(`Starting DTEK Scraper v${packageJson.version}`);
+  
   const schedule = cron.schedule(
     config.cronPattern,
     () => void fetchParseSave(),

@@ -13,6 +13,7 @@ const dataReader_1 = require("./dataReader");
 const telegramService_1 = require("./telegramService");
 const logger_1 = require("./logger");
 const fs_extra_1 = __importDefault(require("fs-extra"));
+const package_json_1 = __importDefault(require("../package.json"));
 const client = new dtekClient_1.DtekClient();
 const parser = new scheduleParser_1.ScheduleParser();
 const storage = new storageService_1.StorageService(config_1.config.storagePath);
@@ -34,13 +35,26 @@ async function fetchParseSave() {
     try {
         const rawPayload = await client.fetchRawSchedule(config_1.config.address);
         const parsed = parser.parse(rawPayload, config_1.config.address);
+        // Validate parsed data
+        const outages = parsed.outages;
+        if (!outages || !Array.isArray(outages)) {
+            logger_1.logger.error("Parsed outages is not an array or is undefined");
+            logger_1.logger.debug(`Parsed result: ${JSON.stringify({
+                hasUpdateDate: !!parsed.updateDate,
+                hasQueue: !!parsed.queue
+            })}`);
+            throw new Error("Failed to parse outages from HTML - no valid data found");
+        }
+        if (outages.length === 0) {
+            logger_1.logger.warn("No outages found in parsed data - this might be normal if there are no scheduled outages");
+        }
         const dataToSave = {
             address: {
                 city: config_1.config.address.city,
                 street: config_1.config.address.street || "",
                 building: config_1.config.address.building || "",
             },
-            outages: parsed.outages,
+            outages: outages,
         };
         if (parsed.updateDate) {
             dataToSave.updateDate = parsed.updateDate;
@@ -49,7 +63,7 @@ async function fetchParseSave() {
             dataToSave.address.queue = parsed.queue;
         }
         await storage.save(dataToSave);
-        logger_1.logger.info(`Cycle complete: ${parsed.outages.length} outages stored`);
+        logger_1.logger.info(`Cycle complete: ${outages.length} outages stored`);
         // Process and compare with last sent data
         await dataReader.load();
         const processed = dataReader.getProcessedSchedule();
@@ -64,19 +78,17 @@ async function fetchParseSave() {
         if (isDifferent) {
             logger_1.logger.info("Schedule data has changed, sending to Telegram");
             // Send to Telegram if configured
-            // if (telegramService) {
-            //   try {
-            //     await telegramService.sendSchedule(processed);
-            //   } catch (error) {
-            //     logger.error(
-            //       `Failed to send schedule to Telegram: ${(error as Error).message}`,
-            //       error
-            //     );
-            //   }
-            // } else {
-            //   logger.warn("Telegram service not configured, skipping notification");
-            // }
-            console.log(processed);
+            if (telegramService) {
+                try {
+                    await telegramService.sendSchedule(processed);
+                }
+                catch (error) {
+                    logger_1.logger.error(`Failed to send schedule to Telegram: ${error.message}`, error);
+                }
+            }
+            else {
+                logger_1.logger.warn("Telegram service not configured, skipping notification");
+            }
             // Save as last sent data
             await saveProcessedToReaded(processed);
             logger_1.logger.info("Saved processed schedule to readed.json");
@@ -146,6 +158,7 @@ function areSchedulesEqual(a, b) {
     return true;
 }
 function bootstrap() {
+    logger_1.logger.info(`Starting DTEK Scraper v${package_json_1.default.version}`);
     const schedule = node_cron_1.default.schedule(config_1.config.cronPattern, () => void fetchParseSave(), {
         timezone: config_1.config.timezone,
     });

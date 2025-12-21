@@ -1,6 +1,6 @@
 {
   "name": "dtek",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Fetch, parse, and persist DTEK outage schedules on a cron timer",
   "main": "dist/index.js",
   "scripts": {

@@ -7,15 +7,25 @@
   },
   "periods": [
     {
-      "startTime": "11:00",
-      "endTime": "14:30",
-      "date": "05.12.25"
+      "startTime": "00:00",
+      "endTime": "02:30",
+      "date": "09.12.25"
     },
     {
-      "startTime": "21:30",
-      "endTime": "24:00",
-      "date": "05.12.25"
+      "startTime": "05:00",
+      "endTime": "06:00",
+      "date": "09.12.25"
+    },
+    {
+      "startTime": "09:30",
+      "endTime": "17:00",
+      "date": "09.12.25"
+    },
+    {
+      "startTime": "20:00",
+      "endTime": "23:30",
+      "date": "09.12.25"
     }
   ],
-  "updateDate": "04.12.2025 18:57"
+  "updateDate": "09.12.2025 17:06"
 }

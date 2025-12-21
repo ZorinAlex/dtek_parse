@@ -8,39 +8,84 @@
   "outages": [
     {
       "className": "cell-scheduled",
+      "timeSlot": "00-01",
+      "date": "09.12.25"
+    },
+    {
+      "className": "cell-scheduled",
+      "timeSlot": "01-02",
+      "date": "09.12.25"
+    },
+    {
+      "className": "cell-first-half",
+      "timeSlot": "02-03",
+      "date": "09.12.25"
+    },
+    {
+      "className": "cell-scheduled",
+      "timeSlot": "05-06",
+      "date": "09.12.25"
+    },
+    {
+      "className": "cell-second-half",
+      "timeSlot": "09-10",
+      "date": "09.12.25"
+    },
+    {
+      "className": "cell-scheduled",
+      "timeSlot": "10-11",
+      "date": "09.12.25"
+    },
+    {
+      "className": "cell-scheduled",
       "timeSlot": "11-12",
-      "date": "05.12.25"
+      "date": "09.12.25"
     },
     {
       "className": "cell-scheduled",
       "timeSlot": "12-13",
-      "date": "05.12.25"
+      "date": "09.12.25"
     },
     {
       "className": "cell-scheduled",
       "timeSlot": "13-14",
-      "date": "05.12.25"
+      "date": "09.12.25"
     },
     {
-      "className": "cell-first-half",
+      "className": "cell-scheduled",
       "timeSlot": "14-15",
-      "date": "05.12.25"
+      "date": "09.12.25"
     },
     {
-      "className": "cell-second-half",
+      "className": "cell-scheduled",
+      "timeSlot": "15-16",
+      "date": "09.12.25"
+    },
+    {
+      "className": "cell-scheduled",
+      "timeSlot": "16-17",
+      "date": "09.12.25"
+    },
+    {
+      "className": "cell-scheduled",
+      "timeSlot": "20-21",
+      "date": "09.12.25"
+    },
+    {
+      "className": "cell-scheduled",
       "timeSlot": "21-22",
-      "date": "05.12.25"
+      "date": "09.12.25"
     },
     {
       "className": "cell-scheduled",
       "timeSlot": "22-23",
-      "date": "05.12.25"
+      "date": "09.12.25"
     },
     {
-      "className": "cell-scheduled",
+      "className": "cell-first-half",
       "timeSlot": "23-24",
-      "date": "05.12.25"
+      "date": "09.12.25"
     }
   ],
-  "updateDate": "04.12.2025 22:21"
+  "updateDate": "09.12.2025 17:30"
 }

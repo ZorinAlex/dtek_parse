@@ -2,6 +2,9 @@ import puppeteer, { Browser, Page } from "puppeteer";
 import { config } from "./config";
 import { AddressQuery } from "./types";
 import { logger } from "./logger";
+import os from "os";
+import path from "path";
+import fs from "fs-extra";
 
 const CITY_SELECTOR = "#city";
 const STREET_SELECTOR = "#street";
@@ -10,6 +13,7 @@ const TABLE_SELECTOR = "#tableRenderElem table";
 
 export class DtekClient {
   private browser: Browser | null = null;
+  private userDataDir: string | null = null;
 
   private async getBrowser(): Promise<Browser> {
     // Check if browser exists and is connected
@@ -36,8 +40,14 @@ export class DtekClient {
 
     logger.info("Launching new Puppeteer browser instance");
 
+    // Create temporary user data directory that we can clean up
+    const userDataDir = path.join(os.tmpdir(), `puppeteer-${Date.now()}-${Math.random().toString(36).substring(7)}`);
+    await fs.ensureDir(userDataDir);
+    this.userDataDir = userDataDir;
+
     const browser = await puppeteer.launch({
       headless: true,
+      userDataDir, // Use temporary directory that we can clean up
       args: [
         "--no-sandbox",
         "--disable-setuid-sandbox",
@@ -48,13 +58,55 @@ export class DtekClient {
         "--disable-background-timer-throttling",
         "--disable-backgrounding-occluded-windows",
         "--disable-renderer-backgrounding",
+        // Disable features that create disk cache
+        "--disable-background-networking",
+        "--disable-sync",
+        "--disable-default-apps",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-background-downloads",
+        "--disable-add-to-shelf",
+        "--disable-breakpad",
+        "--disable-component-update",
+        "--disable-domain-reliability",
+        "--disable-features=TranslateUI",
+        "--disable-ipc-flooding-protection",
+        "--disable-notifications",
+        "--disable-offer-store-unmasked-wallet-cards",
+        "--disable-offer-upload-credit-cards",
+        "--disable-print-preview",
+        "--disable-prompt-on-repost",
+        "--disable-speech-api",
+        "--hide-scrollbars",
+        "--metrics-recording-only",
+        "--mute-audio",
+        "--no-crash-upload",
+        "--no-pings",
+        "--no-zygote",
+        "--use-fake-ui-for-media-stream",
+        "--use-fake-device-for-media-stream",
+        // Disable all caching
+        "--disable-application-cache",
+        "--disable-cache",
+        "--disable-offline-load-stale-cache",
+        "--disk-cache-size=0",
+        "--media-cache-size=0",
+        // Memory optimizations
+        "--memory-pressure-off",
+        "--max_old_space_size=512",
       ],
       //slowMo: 100,
     });
 
-    browser.on("disconnected", () => {
+    browser.on("disconnected", async () => {
       logger.warn("Puppeteer browser disconnected, resetting instance");
+      const dirToClean = this.userDataDir;
       this.browser = null;
+      this.userDataDir = null;
+      // Clean up user data directory
+      if (dirToClean) {
+        await this.cleanupUserDataDir(dirToClean);
+      }
     });
 
     browser.on("targetdestroyed", () => {
@@ -227,8 +279,66 @@ export class DtekClient {
             throw new Error("Page was closed before form operations");
           }
 
-          // Wait for form to be ready
-          await page.waitForSelector("#discon_form", { timeout: 5000 });
+          // Wait for form to be ready with retry logic
+          logger.debug("Waiting for #discon_form to appear...");
+          let formFound = false;
+          const formWaitAttempts = 3;
+          const formWaitTimeout = 10000; // 10 seconds per attempt
+          
+          for (let formAttempt = 1; formAttempt <= formWaitAttempts; formAttempt++) {
+            try {
+              // Check if form already exists
+              const formExists = await page.evaluate(() => {
+                return !!document.querySelector("#discon_form");
+              });
+              
+              if (formExists) {
+                formFound = true;
+                logger.debug("Form #discon_form found");
+                break;
+              }
+              
+              if (formAttempt < formWaitAttempts) {
+                logger.debug(`Form not found, attempt ${formAttempt}/${formWaitAttempts}, waiting...`);
+                await new Promise((resolve) => setTimeout(resolve, 2000));
+              }
+              
+              // Try waiting for selector
+              await page.waitForSelector("#discon_form", { 
+                timeout: formWaitTimeout,
+                visible: false // Don't require visibility, just existence
+              });
+              formFound = true;
+              logger.debug("Form #discon_form appeared after waiting");
+              break;
+            } catch (error) {
+              const err = error as Error;
+              if (formAttempt === formWaitAttempts) {
+                // Last attempt failed
+                logger.error(`Failed to find #discon_form after ${formWaitAttempts} attempts: ${err.message}`);
+                
+                // Log page state for debugging
+                const pageState = await page.evaluate(() => {
+                  return {
+                    url: window.location.href,
+                    readyState: document.readyState,
+                    bodyExists: !!document.body,
+                    hasForm: !!document.querySelector("#discon_form"),
+                    hasAnyForm: !!document.querySelector("form"),
+                    htmlLength: document.documentElement.innerHTML.length
+                  };
+                });
+                logger.debug(`Page state: ${JSON.stringify(pageState)}`);
+                
+                throw new Error(`Form #discon_form not found after ${formWaitAttempts} attempts: ${err.message}`);
+              }
+              logger.warn(`Form wait attempt ${formAttempt}/${formWaitAttempts} failed: ${err.message}, retrying...`);
+            }
+          }
+          
+          if (!formFound) {
+            throw new Error("Form #discon_form not found after all attempts");
+          }
           
           // Verify page is still open
           if (page.isClosed()) {
@@ -332,7 +442,7 @@ export class DtekClient {
         const err = error as Error;
         lastError = err;
         
-        // Check if it's a connection error
+        // Check if it's a connection error or timeout error that should be retried
         const isConnectionError = 
           err.message.includes("Connection closed") ||
           err.message.includes("ConnectionClosedError") ||
@@ -343,11 +453,21 @@ export class DtekClient {
           err.message.includes("Frame was detached") ||
           err.message.includes("LifecycleWatcher disposed") ||
           err.name === "ConnectionClosedError";
+        
+        // Check if it's a timeout error (e.g., waiting for selector)
+        const isTimeoutError = 
+          err.name === "TimeoutError" ||
+          err.message.includes("Waiting for selector") ||
+          err.message.includes("waiting failed") ||
+          err.message.includes("timeout") ||
+          err.message.includes("Form #discon_form not found");
 
-        if (isConnectionError) {
-          logger.warn(`Connection error on attempt ${attempt}/${maxRetries}: ${err.message}`);
+        if (isConnectionError || isTimeoutError) {
+          const errorType = isConnectionError ? "Connection" : "Timeout";
+          logger.warn(`${errorType} error on attempt ${attempt}/${maxRetries}: ${err.message}`);
           
           // Close browser to force recreation on next attempt
+          // This will also clean up userDataDir
           try {
             await this.close();
           } catch (closeError) {
@@ -362,7 +482,7 @@ export class DtekClient {
           // Continue to retry
           continue;
         } else {
-          // For non-connection errors, throw immediately
+          // For non-retryable errors, throw immediately
           throw err;
         }
       }
@@ -376,6 +496,23 @@ export class DtekClient {
     if (this.browser) {
       await this.browser.close();
       this.browser = null;
+    }
+    
+    // Clean up user data directory
+    if (this.userDataDir) {
+      await this.cleanupUserDataDir(this.userDataDir);
+      this.userDataDir = null;
+    }
+  }
+
+  private async cleanupUserDataDir(userDataDir: string): Promise<void> {
+    try {
+      if (await fs.pathExists(userDataDir)) {
+        await fs.remove(userDataDir);
+        logger.debug(`Cleaned up user data directory: ${userDataDir}`);
+      }
+    } catch (error) {
+      logger.warn(`Failed to clean up user data directory ${userDataDir}: ${(error as Error).message}`);
     }
   }
 

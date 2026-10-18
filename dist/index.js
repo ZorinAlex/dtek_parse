@@ -33,7 +33,9 @@ if (config_1.config.telegram) {
 async function fetchParseSave() {
     logger_1.logger.info("Starting fetch → parse → save cycle");
     try {
-        const rawPayload = await client.fetchRawSchedule(config_1.config.address);
+        // Close the browser after every fetch: keeping Chromium alive between cron runs
+        // leaks processes on the weak server until fork() fails
+        const rawPayload = await client.fetchRawSchedule(config_1.config.address).finally(() => client.close().catch((e) => logger_1.logger.warn(`Failed to close browser: ${e.message}`)));
         const parsed = parser.parse(rawPayload, config_1.config.address);
         // Validate parsed data
         const outages = parsed.outages;
@@ -151,7 +153,8 @@ function areSchedulesEqual(a, b) {
         }
         if (periodA.startTime !== periodB.startTime ||
             periodA.endTime !== periodB.endTime ||
-            periodA.date !== periodB.date) {
+            periodA.date !== periodB.date ||
+            periodA.line !== periodB.line) {
             return false;
         }
     }

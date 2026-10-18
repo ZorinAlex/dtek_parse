@@ -82,12 +82,12 @@ export class DataReader {
   /**
    * Merges consecutive outage periods into continuous ranges
    */
-  private mergePeriods(outages: Array<{ className: string; timeSlot: string; date?: string }>): MergedOutagePeriod[] {
+  private mergePeriods(outages: Array<{ className: string; timeSlot: string; date?: string; line?: string }>): MergedOutagePeriod[] {
     if (outages.length === 0) {
       return [];
     }
 
-    // Parse all outages into time ranges, grouped by date
+    // Parse all outages into time ranges, grouped by date and power line
     const periodsByDate = new Map<string, Array<{ start: string; end: string; startMinutes: number; endMinutes: number }>>();
 
     for (const outage of outages) {
@@ -113,7 +113,7 @@ export class DataReader {
         continue;
       }
 
-      const dateKey = outage.date || "unknown";
+      const dateKey = JSON.stringify([outage.date ?? null, outage.line ?? null]);
       if (!periodsByDate.has(dateKey)) {
         periodsByDate.set(dateKey, []);
       }
@@ -126,13 +126,14 @@ export class DataReader {
       });
     }
 
-    // Merge periods for each date separately
+    // Merge periods for each date/line separately
     const allMerged: MergedOutagePeriod[] = [];
     
-    for (const [date, periods] of periodsByDate.entries()) {
+    for (const [key, periods] of periodsByDate.entries()) {
       if (periods.length === 0) {
         continue;
       }
+      const [date, line] = JSON.parse(key) as [string | null, string | null];
 
       // Sort by start time
       periods.sort((a, b) => a.startMinutes - b.startMinutes);
@@ -164,8 +165,11 @@ export class DataReader {
             startTime: currentPeriod.start,
             endTime: currentPeriod.end,
           };
-          if (date !== "unknown") {
+          if (date) {
             mergedPeriod.date = date;
+          }
+          if (line) {
+            mergedPeriod.line = line;
           }
           allMerged.push(mergedPeriod);
           currentPeriod = nextPeriod;
@@ -177,8 +181,11 @@ export class DataReader {
         startTime: currentPeriod.start,
         endTime: currentPeriod.end,
       };
-      if (date !== "unknown") {
+      if (date) {
         mergedPeriod.date = date;
+      }
+      if (line) {
+        mergedPeriod.line = line;
       }
       allMerged.push(mergedPeriod);
     }

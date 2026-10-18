@@ -101,6 +101,10 @@ export class DtekClient {
     browser.on("disconnected", async () => {
       logger.warn("Puppeteer browser disconnected, resetting instance");
       const dirToClean = this.userDataDir;
+      const proc = browser.process();
+      if (proc && proc.exitCode === null && !proc.killed) {
+        proc.kill("SIGKILL");
+      }
       this.browser = null;
       this.userDataDir = null;
       // Clean up user data directory
@@ -410,6 +414,17 @@ export class DtekClient {
 
           await this.waitForScheduleUpdate(page);
 
+          // Queues per power line live only in JS state (e.g. ["GPV3.2","GPV1.1"]); expose them to the parser
+          await page.evaluate(() => {
+            // DisconSchedule is a top-level lexical binding, not a window property
+            // @ts-ignore
+            const schedule = typeof DisconSchedule !== "undefined" ? DisconSchedule : undefined;
+            const disconFact = document.querySelector("#discon-fact");
+            if (disconFact && schedule && Array.isArray(schedule.group)) {
+              disconFact.setAttribute("data-groups", JSON.stringify(schedule.group));
+            }
+          });
+
           // Verify HTML contains the expected elements before returning
           const html = await page.content();
           const hasDisconFact = html.includes('id="discon-fact"');
@@ -494,10 +509,25 @@ export class DtekClient {
 
   async close(): Promise<void> {
     if (this.browser) {
-      await this.browser.close();
+      const browser = this.browser;
       this.browser = null;
+      const proc = browser.process();
+      try {
+        // Don't hang forever on a stuck browser
+        await Promise.race([
+          browser.close(),
+          new Promise((_, reject) => setTimeout(() => reject(new Error("browser.close() timed out")), 10000)),
+        ]);
+      } catch (error) {
+        logger.warn(`Graceful browser close failed: ${(error as Error).message}`);
+      } finally {
+        // Kill the Chromium process if it is still alive, so orphaned processes don't pile up
+        if (proc && proc.exitCode === null && !proc.killed) {
+          proc.kill("SIGKILL");
+        }
+      }
     }
-    
+
     // Clean up user data directory
     if (this.userDataDir) {
       await this.cleanupUserDataDir(this.userDataDir);

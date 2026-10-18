@@ -85,9 +85,16 @@ export class ScheduleParser {
 
     logger.info(`Found ${factTables.length} fact table(s) in #discon-fact`);
     
+    // Queues per power line, injected by DtekClient from DisconSchedule.group (e.g. ["GPV3.2","GPV1.1"])
+    let lineQueues: string[] = [];
+    try {
+      lineQueues = JSON.parse(disconFact.attr("data-groups") || "[]");
+    } catch {
+      lineQueues = [];
+    }
+
     factTables.each((_, factTable) => {
       const $factTable = $(factTable);
-      const table = $factTable.find("table").first();
       const relTimestamp = $factTable.attr("rel");
       
       // Extract date from .date[rel="..."] span[rel="date"]
@@ -99,10 +106,27 @@ export class ScheduleParser {
           logger.debug(`Found date for table ${relTimestamp}: ${tableDate}`);
         }
       }
-      
-      if (table.length > 0) {
-        outages.push(...this.parseFactTable($, table, address, relTimestamp, tableDate));
+
+      // Houses connected to several power lines have one .grouptab per line
+      const groupTabs = $factTable.find(".grouptab");
+      if (groupTabs.length === 0) {
+        outages.push(...this.parseFactTable($, $factTable, tableDate));
+        return;
       }
+
+      const multiLine = groupTabs.length > 1;
+      groupTabs.each((tabIdx, groupTab) => {
+        const $groupTab = $(groupTab);
+        let line: string | undefined;
+        if (multiLine) {
+          const rel = $groupTab.attr("rel") ?? String(tabIdx);
+          const label =
+            $factTable.find(`.sgroup[rel="${rel}"]`).text().trim() || `Лінія ${tabIdx + 1}`;
+          const queue = this.formatQueue(lineQueues[parseInt(rel, 10)]);
+          line = queue ? `${label} (${queue})` : label;
+        }
+        outages.push(...this.parseFactTable($, $groupTab, tableDate, line));
+      });
     });
     
     return outages;
@@ -127,7 +151,8 @@ export class ScheduleParser {
     }
     
     if (updateSpan.length > 0) {
-      const dateText = updateSpan.text().trim();
+      // Multi-line houses repeat the update date in every line tab
+      const dateText = updateSpan.first().text().trim();
       logger.debug(`Found update date: ${dateText}`);
       return dateText;
     }
@@ -138,6 +163,20 @@ export class ScheduleParser {
 
   private extractQueue(html: string): string | undefined {
     const $ = cheerio.load(html);
+
+    // Multi-line houses: list every line's queue (e.g. "Черги 3.2, 1.1")
+    try {
+      const groups: string[] = JSON.parse($("#discon-fact").attr("data-groups") || "[]");
+      const queues = groups
+        .map((group) => this.formatQueue(group)?.replace("Черга ", ""))
+        .filter((queue): queue is string => !!queue);
+      if (queues.length > 1) {
+        return `Черги ${queues.join(", ")}`;
+      }
+    } catch {
+      // Fall back to #group-name below
+    }
+
     // Look for queue in #group-name
     const groupName = $("#group-name");
     if (groupName.length > 0) {
@@ -152,124 +191,74 @@ export class ScheduleParser {
     return undefined;
   }
 
+  private formatQueue(group?: string): string | undefined {
+    const match = group?.match(/(\d+(?:\.\d+)?)/);
+    return match ? `Черга ${match[1]}` : undefined;
+  }
+
+  /**
+   * Parses schedule cells inside a container. Two layouts are served:
+   * - desktop: time slots in <thead th>, one row of cells after a <td colspan="2">;
+   * - mobile: vertical rows <td colspan="2">HH-HH</td><td class="cell-..."> split into two tables.
+   */
   private parseFactTable(
     $: cheerio.CheerioAPI,
-    table: cheerio.Cheerio<any>,
-    address: AddressQuery,
-    relTimestamp?: string,
-    tableDate?: string
+    container: cheerio.Cheerio<any>,
+    tableDate?: string,
+    line?: string
   ): NormalizedOutage[] {
-    const outages: NormalizedOutage[] = [];
+    const slots: Array<{ timeSlot: string; cell: cheerio.Cheerio<any> }> = [];
+    const toSlot = (text: string): string | undefined => {
+      const match = text.trim().match(/(\d{2})\s*-\s*(\d{2})/);
+      return match ? `${match[1]}-${match[2]}` : undefined;
+    };
 
-    // Get column headers (time slots) from thead
-    const headers: string[] = [];
-    table.find("thead th").each((_, th) => {
-      // Try to get from div inside th first, then from th text
-      const divText = $(th).find("div").text().trim();
-      const thText = $(th).text().trim();
-      const text = divText || thText;
-      
-      // Extract time slot pattern like "00-01"
-      const timeMatch = text.match(/(\d{2}-\d{2})/);
-      if (timeMatch && timeMatch[1]) {
-        headers.push(timeMatch[1]);
-      }
-    });
+    container.find("table").each((_, table) => {
+      const $table = $(table);
+      const headers = $table
+        .find("thead th")
+        .map((__, th) => toSlot($(th).text()))
+        .get()
+        .filter(Boolean) as string[];
 
-    // Parse date from rel timestamp if available
-    let targetDate: Date;
-    if (relTimestamp) {
-      const timestamp = parseInt(relTimestamp, 10);
-      if (!isNaN(timestamp)) {
-        targetDate = new Date(timestamp * 1000); // Convert from seconds to milliseconds
-      } else {
-        targetDate = new Date();
-      }
-    } else {
-      targetDate = new Date();
-    }
-
-    // Parse each row in tbody
-    table.find("tbody tr").each((rowIdx, row) => {
-      const $row = $(row);
-      const tds = $row.find("td");
-      
-      // First td(s) are merged (colspan="2") and empty, skip them
-      // Remaining tds are time slot cells
-      // Count how many tds to skip (usually 1 with colspan="2" or 2 separate tds)
-      let skipCount = 0;
-      const firstTd = tds.first();
-      const colspan = parseInt(firstTd.attr("colspan") || "1", 10);
-      if (colspan > 1) {
-        skipCount = 1; // Skip one td with colspan
-      } else {
-        skipCount = 2; // Skip first two tds
-      }
-      
-      tds.slice(skipCount).each((colIdx, cell) => {
-        const $cell = $(cell);
-        const cellClasses = $cell.attr("class") || "";
-        
-        // Skip if cell has class "cell-non-scheduled"
-        if (cellClasses.includes("cell-non-scheduled")) {
-          return;
+      $table.find("tbody tr").each((__, row) => {
+        const tds = $(row).find("td");
+        if (headers.length > 0) {
+          // Desktop: skip the leading label cell(s), then cells map to headers
+          const skipCount = parseInt(tds.first().attr("colspan") || "1", 10) > 1 ? 1 : 2;
+          tds.slice(skipCount).each((colIdx, cell) => {
+            const timeSlot = headers[colIdx];
+            if (timeSlot) {
+              slots.push({ timeSlot, cell: $(cell) });
+            }
+          });
+        } else if (tds.length >= 2) {
+          // Mobile: first cell holds the time slot, last cell holds the status
+          const timeSlot = toSlot(tds.first().text());
+          if (timeSlot) {
+            slots.push({ timeSlot, cell: tds.last() });
+          }
         }
-
-        // Get time slot from header
-        const timeSlot = headers[colIdx] || "";
-        if (!timeSlot) {
-          return;
-        }
-        
-        // Extract class name (find class that starts with "cell-")
-        const className = cellClasses.split(" ").find((cls) => cls.startsWith("cell-")) || cellClasses || "";
-        
-        // Parse time range (e.g., "00-01" -> 00:00-01:00)
-        const parts = timeSlot.split("-").map((h) => parseInt(h.trim(), 10));
-        const startHour = parts[0];
-        const endHour = parts[1];
-        
-        if (startHour === undefined || endHour === undefined || isNaN(startHour) || isNaN(endHour)) {
-          return;
-        }
-
-        // Determine start and end times based on cell class
-        let startTime: Date;
-        let endTime: Date;
-
-        if (className === "cell-first-half") {
-          // First 30 minutes
-          startTime = new Date(targetDate);
-          startTime.setHours(startHour, 0, 0, 0);
-          endTime = new Date(targetDate);
-          endTime.setHours(startHour, 30, 0, 0);
-        } else if (className === "cell-second-half") {
-          // Second 30 minutes
-          startTime = new Date(targetDate);
-          startTime.setHours(startHour, 30, 0, 0);
-          endTime = new Date(targetDate);
-          endTime.setHours(endHour, 0, 0, 0);
-        } else {
-          // Full hour (cell-scheduled, cell-scheduled-maybe, etc.)
-          startTime = new Date(targetDate);
-          startTime.setHours(startHour, 0, 0, 0);
-          endTime = new Date(targetDate);
-          endTime.setHours(endHour, 0, 0, 0);
-        }
-        
-        // Create outage record
-        const outage: NormalizedOutage = {
-          className: className,
-          timeSlot: timeSlot,
-        };
-        
-        if (tableDate) {
-          outage.date = tableDate;
-        }
-        
-        outages.push(outage);
       });
     });
+
+    const outages: NormalizedOutage[] = [];
+    for (const { timeSlot, cell } of slots) {
+      const cellClasses = cell.attr("class") || "";
+      const className = cellClasses.split(/\s+/).find((cls) => cls.startsWith("cell-")) || "";
+      if (!className || className === "cell-non-scheduled") {
+        continue;
+      }
+
+      const outage: NormalizedOutage = { className, timeSlot };
+      if (tableDate) {
+        outage.date = tableDate;
+      }
+      if (line) {
+        outage.line = line;
+      }
+      outages.push(outage);
+    }
 
     return outages;
   }

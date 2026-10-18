@@ -36,7 +36,11 @@ async function fetchParseSave(): Promise<void> {
   logger.info("Starting fetch → parse → save cycle");
 
   try {
-    const rawPayload = await client.fetchRawSchedule(config.address);
+    // Close the browser after every fetch: keeping Chromium alive between cron runs
+    // leaks processes on the weak server until fork() fails
+    const rawPayload = await client.fetchRawSchedule(config.address).finally(() =>
+      client.close().catch((e) => logger.warn(`Failed to close browser: ${(e as Error).message}`))
+    );
     const parsed = parser.parse(rawPayload, config.address);
 
     // Validate parsed data
@@ -184,7 +188,8 @@ function areSchedulesEqual(a: ProcessedSchedule, b: ProcessedSchedule): boolean 
     if (
       periodA.startTime !== periodB.startTime ||
       periodA.endTime !== periodB.endTime ||
-      periodA.date !== periodB.date
+      periodA.date !== periodB.date ||
+      periodA.line !== periodB.line
     ) {
       return false;
     }

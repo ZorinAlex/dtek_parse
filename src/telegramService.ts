@@ -64,7 +64,12 @@ export class TelegramService {
       sortedDates.forEach((date) => {
         const periods = periodsByDate.get(date)!;
         lines.push(`\n📆 <b>${date}:</b>`);
+        let currentLine: string | undefined;
         periods.forEach((period) => {
+          if (period.line && period.line !== currentLine) {
+            currentLine = period.line;
+            lines.push(`⚡ <i>${period.line}</i>`);
+          }
           lines.push(`🕯️ ${period.startTime} - ${period.endTime}`);
         });
       });

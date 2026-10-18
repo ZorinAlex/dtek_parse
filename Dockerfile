@@ -59,6 +59,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libxss1 \
     libxtst6 \
     lsb-release \
+    tini \
     wget \
     xdg-utils \
   && apt-get clean \
@@ -90,4 +91,6 @@ USER appuser
 
 VOLUME ["/app/data"]
 
+# tini reaps zombie Chromium child processes that node (as PID 1) would leave behind
+ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "dist/index.js"]

@@ -209,6 +209,10 @@ export class DataReader {
     if (this.data.updateDate) {
       result.updateDate = this.data.updateDate;
     }
+
+    if (this.data.currentOutage) {
+      result.currentOutage = this.data.currentOutage;
+    }
     
     return result;
   }

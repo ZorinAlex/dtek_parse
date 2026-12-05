@@ -7,6 +7,7 @@ import { StorageService } from "./storageService";
 import { DataReader } from "./dataReader";
 import { TelegramService } from "./telegramService";
 import { logger } from "./logger";
+import { getSystemSnapshot } from "./diagnostics";
 import { PersistedSchedules, ProcessedSchedule } from "./types";
 import fs from "fs-extra";
 import packageJson from "../package.json";
@@ -34,6 +35,7 @@ if (config.telegram) {
 
 async function fetchParseSave(): Promise<void> {
   logger.info("Starting fetch → parse → save cycle");
+  logger.info(`System state (cycle start): ${JSON.stringify(getSystemSnapshot())}`);
 
   try {
     // Close the browser after every fetch: keeping Chromium alive between cron runs
@@ -73,6 +75,10 @@ async function fetchParseSave(): Promise<void> {
     
     if (parsed.queue) {
       dataToSave.address.queue = parsed.queue;
+    }
+
+    if (parsed.currentOutage) {
+      dataToSave.currentOutage = parsed.currentOutage;
     }
     
     await storage.save(dataToSave);
@@ -124,6 +130,23 @@ async function fetchParseSave(): Promise<void> {
       }`,
       error
     );
+    logger.warn(`System state (cycle failed, browser closed): ${JSON.stringify(getSystemSnapshot())}`);
+  }
+}
+
+// The startup run and cron ticks share one browser: an overlapping cycle would close it mid-fetch
+let cycleRunning = false;
+
+async function runCycle(): Promise<void> {
+  if (cycleRunning) {
+    logger.warn("Previous cycle still running, skipping this tick");
+    return;
+  }
+  cycleRunning = true;
+  try {
+    await fetchParseSave();
+  } finally {
+    cycleRunning = false;
   }
 }
 
@@ -172,6 +195,16 @@ function areSchedulesEqual(a: ProcessedSchedule, b: ProcessedSchedule): boolean 
     return false;
   }
 
+  // An emergency outage starting, ending or getting a new restoration time is worth a notification
+  const outageA = a.currentOutage;
+  const outageB = b.currentOutage;
+  if (
+    !!outageA !== !!outageB ||
+    outageA?.text !== outageB?.text
+  ) {
+    return false;
+  }
+
   // Compare periods
   if (a.periods.length !== b.periods.length) {
     return false;
@@ -203,7 +236,7 @@ function bootstrap(): void {
   
   const schedule = cron.schedule(
     config.cronPattern,
-    () => void fetchParseSave(),
+    () => void runCycle(),
     {
       timezone: config.timezone,
     }
@@ -212,7 +245,7 @@ function bootstrap(): void {
   logger.info(`Scheduler ready with pattern "${config.cronPattern}"`);
   logger.info(`Results will be stored at ${config.storagePath}`);
 
-  void fetchParseSave();
+  void runCycle();
 
   process.on("SIGINT", async () => {
     logger.info("Received SIGINT. Shutting down scheduler...");

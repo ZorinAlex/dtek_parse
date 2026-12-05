@@ -5,6 +5,7 @@ import { logger } from "./logger";
 import os from "os";
 import path from "path";
 import fs from "fs-extra";
+import { getSystemSnapshot } from "./diagnostics";
 
 const CITY_SELECTOR = "#city";
 const STREET_SELECTOR = "#street";
@@ -14,6 +15,79 @@ const TABLE_SELECTOR = "#tableRenderElem table";
 export class DtekClient {
   private browser: Browser | null = null;
   private userDataDir: string | null = null;
+  // Network activity of the current attempt, reported when the page does not behave
+  private network = { requests: 0, failed: 0, httpErrors: 0, samples: [] as string[] };
+
+  private watchNetwork(page: Page): void {
+    this.network = { requests: 0, failed: 0, httpErrors: 0, samples: [] };
+    const network = this.network;
+    const sample = (text: string): void => {
+      if (network.samples.length < 10) network.samples.push(text);
+    };
+    const shortUrl = (url: string): string => url.split("?")[0]?.slice(0, 120) ?? "";
+
+    page.on("request", () => {
+      network.requests++;
+    });
+    page.on("requestfailed", (request) => {
+      network.failed++;
+      sample(`${request.failure()?.errorText ?? "failed"} ${shortUrl(request.url())}`);
+    });
+    page.on("response", (response) => {
+      if (response.status() >= 400) {
+        network.httpErrors++;
+        sample(`${response.status()} ${shortUrl(response.url())}`);
+      }
+    });
+  }
+
+  /** Logs what is actually on the page. Never throws, so it cannot hide the original error. */
+  private async logPageState(page: Page, reason: string, selector?: string): Promise<void> {
+    try {
+      const state = await page.evaluate((sel) => {
+        const isVisible = (el: Element): boolean => el.getClientRects().length > 0;
+        const describe = (el: Element | null): string | null =>
+          el ? `${el.tagName}#${el.id}.${String(el.className).slice(0, 60)}` : null;
+
+        let field: Record<string, unknown> | null = null;
+        if (sel) {
+          const el = document.querySelector(sel) as HTMLInputElement | null;
+          const rect = el?.getBoundingClientRect();
+          field = {
+            exists: !!el,
+            disabled: el?.disabled ?? null,
+            value: el?.value ?? null,
+            // Differs from the field itself when something (e.g. a popup) covers it
+            elementOnTop: rect
+              ? describe(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
+              : null,
+          };
+        }
+
+        return {
+          url: window.location.href,
+          title: document.title,
+          readyState: document.readyState,
+          hasForm: !!document.querySelector("#discon_form"),
+          hasAnyForm: !!document.querySelector("form"),
+          htmlLength: document.documentElement.innerHTML.length,
+          iframes: Array.from(document.querySelectorAll("iframe")).map((f) => f.src.slice(0, 100)),
+          city: (document.querySelector("#city") as HTMLInputElement | null)?.value ?? null,
+          visibleDialogs: Array.from(
+            document.querySelectorAll('[class*="modal"],[class*="popup"],[role="dialog"],[aria-modal="true"]')
+          )
+            .filter(isVisible)
+            .slice(0, 5)
+            .map(describe),
+          field,
+          text: (document.body?.innerText ?? "").replace(/\s+/g, " ").slice(0, 300),
+        };
+      }, selector ?? null);
+      logger.warn(`Page state (${reason}): ${JSON.stringify({ ...state, network: this.network })}`);
+    } catch (error) {
+      logger.warn(`Could not read page state (${reason}): ${(error as Error).message}`);
+    }
+  }
 
   private async getBrowser(): Promise<Browser> {
     // Check if browser exists and is connected
@@ -180,6 +254,7 @@ export class DtekClient {
 
         await page.setUserAgent(config.userAgent);
         await page.setViewport({ width: 900, height: 900 });
+        this.watchNetwork(page);
 
         // Small delay to ensure page is ready
         await new Promise((resolve) => setTimeout(resolve, 500));
@@ -194,10 +269,12 @@ export class DtekClient {
           }
 
           logger.debug(`Navigating to ${config.baseUrl}`);
-          await page.goto(config.baseUrl, {
+          const navigationStart = Date.now();
+          const response = await page.goto(config.baseUrl, {
             waitUntil: "networkidle2",
             timeout: config.requestTimeoutMs,
           });
+          logger.info(`Page loaded: status=${response?.status() ?? "none"} in ${Date.now() - navigationStart}ms`);
 
           // Verify page is still open after navigation
           if (page.isClosed()) {
@@ -321,18 +398,7 @@ export class DtekClient {
                 // Last attempt failed
                 logger.error(`Failed to find #discon_form after ${formWaitAttempts} attempts: ${err.message}`);
                 
-                // Log page state for debugging
-                const pageState = await page.evaluate(() => {
-                  return {
-                    url: window.location.href,
-                    readyState: document.readyState,
-                    bodyExists: !!document.body,
-                    hasForm: !!document.querySelector("#discon_form"),
-                    hasAnyForm: !!document.querySelector("form"),
-                    htmlLength: document.documentElement.innerHTML.length
-                  };
-                });
-                logger.debug(`Page state: ${JSON.stringify(pageState)}`);
+                await this.logPageState(page, "form not found");
                 
                 throw new Error(`Form #discon_form not found after ${formWaitAttempts} attempts: ${err.message}`);
               }
@@ -480,6 +546,7 @@ export class DtekClient {
         if (isConnectionError || isTimeoutError) {
           const errorType = isConnectionError ? "Connection" : "Timeout";
           logger.warn(`${errorType} error on attempt ${attempt}/${maxRetries}: ${err.message}`);
+          logger.warn(`System state (attempt ${attempt} failed): ${JSON.stringify(getSystemSnapshot())}`);
           
           // Close browser to force recreation on next attempt
           // This will also clean up userDataDir
@@ -564,6 +631,7 @@ export class DtekClient {
       logger.debug(`${selector} is now enabled`);
     } catch (error) {
       logger.warn(`Field ${selector} did not become enabled: ${(error as Error).message}`);
+      await this.logPageState(page, `field ${selector} not enabled`, selector);
       // Try to enable it manually if possible
       await page.evaluate((sel) => {
         const el = document.querySelector(sel) as HTMLInputElement | null;

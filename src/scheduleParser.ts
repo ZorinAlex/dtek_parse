@@ -1,6 +1,6 @@
 import * as cheerio from "cheerio";
 import { createHash } from "crypto";
-import { NormalizedOutage, RawSchedulePayload, AddressQuery } from "./types";
+import { NormalizedOutage, RawSchedulePayload, AddressQuery, CurrentOutage } from "./types";
 import { logger } from "./logger";
 import { config } from "./config";
 
@@ -8,6 +8,7 @@ interface ParseResult {
   outages: NormalizedOutage[];
   updateDate?: string;
   queue?: string;
+  currentOutage?: CurrentOutage;
   raw: RawSchedulePayload;
 }
 
@@ -37,9 +38,11 @@ export class ScheduleParser {
     // Extract update date and queue from HTML if available
     let updateDate: string | undefined;
     let queue: string | undefined;
+    let currentOutage: CurrentOutage | undefined;
     if (typeof payload === "string") {
       updateDate = this.extractUpdateDate(payload);
       queue = this.extractQueue(payload);
+      currentOutage = this.extractCurrentOutage(payload);
     }
 
     const result: ParseResult = {
@@ -57,6 +60,10 @@ export class ScheduleParser {
     
     if (queue) {
       result.queue = queue;
+    }
+
+    if (currentOutage) {
+      result.currentOutage = currentOutage;
     }
     
     return result;
@@ -159,6 +166,46 @@ export class ScheduleParser {
     
     logger.debug("Update date span not found in #discon-fact");
     return undefined;
+  }
+
+  /**
+   * Outage happening right now at the address (emergency or planned works).
+   * The site shows it in #showCurOutage, marked "active", e.g.:
+   * "За вашою адресою в даний момент відсутня електроенергія / Причина: <strong>Аварійні ремонтні роботи</strong> /
+   *  Час початку – <strong>15:00 05.12.2026</strong> / Орієнтовний час відновлення електроенергії – <strong>до 23:00 05.12.2026</strong>"
+   */
+  extractCurrentOutage(html: string): CurrentOutage | undefined {
+    const $ = cheerio.load(html);
+    const block = $("#showCurOutage");
+    if (block.length === 0 || !block.hasClass("active")) {
+      return undefined;
+    }
+
+    // Lines are separated only by <br>, which .text() would glue together
+    block.find("br").replaceWith(" ");
+    const text = block
+      .text()
+      // The update stamp changes on every refresh; drop it so it does not trigger new notifications
+      .replace(/Дата оновлення інформації.*$/s, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!text) {
+      return undefined;
+    }
+
+    const pick = (pattern: RegExp): string | undefined =>
+      text.match(pattern)?.[1]?.trim() || undefined;
+
+    const outage: CurrentOutage = { text };
+    const reason = pick(/Причина:\s*(.+?)(?=\s*Час початку|\s*Орієнтовний|$)/);
+    const start = pick(/Час початку\s*[–-]\s*(.+?)(?=\s*Орієнтовний|$)/);
+    const end = pick(/відновлення електроенергії\s*[–-]\s*(.+?)$/);
+    if (reason) outage.reason = reason;
+    if (start) outage.start = start;
+    if (end) outage.end = end;
+
+    logger.info(`Current outage at address: ${JSON.stringify(outage)}`);
+    return outage;
   }
 
   private extractQueue(html: string): string | undefined {

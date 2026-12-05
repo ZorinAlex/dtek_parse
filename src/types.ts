@@ -17,6 +17,14 @@ export interface NormalizedOutage {
   line?: string; // Power line label for multi-line houses (e.g., "Лінія 1 (Черга 3.2)")
 }
 
+/** Outage happening right now (emergency or planned works), from #showCurOutage */
+export interface CurrentOutage {
+  reason?: string; // e.g. "Аварійні ремонтні роботи"
+  start?: string; // e.g. "15:00 05.12.2026"
+  end?: string; // Estimated restoration, e.g. "до 23:00 05.12.2026"
+  text: string; // Full block text, used when the fields above cannot be extracted
+}
+
 export interface PersistedSchedules {
   updateDate?: string; // Date from <span class="update">
   address: {
@@ -26,6 +34,7 @@ export interface PersistedSchedules {
     queue?: string; // Queue from <div id="group-name">
   };
   outages: NormalizedOutage[];
+  currentOutage?: CurrentOutage;
 }
 
 export interface MergedOutagePeriod {
@@ -44,5 +53,6 @@ export interface ProcessedSchedule {
     queue?: string;
   };
   periods: MergedOutagePeriod[];
+  currentOutage?: CurrentOutage;
 }
 

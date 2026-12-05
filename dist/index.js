@@ -12,6 +12,7 @@ const storageService_1 = require("./storageService");
 const dataReader_1 = require("./dataReader");
 const telegramService_1 = require("./telegramService");
 const logger_1 = require("./logger");
+const diagnostics_1 = require("./diagnostics");
 const fs_extra_1 = __importDefault(require("fs-extra"));
 const package_json_1 = __importDefault(require("../package.json"));
 const client = new dtekClient_1.DtekClient();
@@ -32,6 +33,7 @@ if (config_1.config.telegram) {
 }
 async function fetchParseSave() {
     logger_1.logger.info("Starting fetch → parse → save cycle");
+    logger_1.logger.info(`System state (cycle start): ${JSON.stringify((0, diagnostics_1.getSystemSnapshot)())}`);
     try {
         // Close the browser after every fetch: keeping Chromium alive between cron runs
         // leaks processes on the weak server until fork() fails
@@ -63,6 +65,9 @@ async function fetchParseSave() {
         }
         if (parsed.queue) {
             dataToSave.address.queue = parsed.queue;
+        }
+        if (parsed.currentOutage) {
+            dataToSave.currentOutage = parsed.currentOutage;
         }
         await storage.save(dataToSave);
         logger_1.logger.info(`Cycle complete: ${outages.length} outages stored`);
@@ -101,6 +106,22 @@ async function fetchParseSave() {
     }
     catch (error) {
         logger_1.logger.error(`Failed to complete cycle for ${config_1.config.address.city}: ${error.message}`, error);
+        logger_1.logger.warn(`System state (cycle failed, browser closed): ${JSON.stringify((0, diagnostics_1.getSystemSnapshot)())}`);
+    }
+}
+// The startup run and cron ticks share one browser: an overlapping cycle would close it mid-fetch
+let cycleRunning = false;
+async function runCycle() {
+    if (cycleRunning) {
+        logger_1.logger.warn("Previous cycle still running, skipping this tick");
+        return;
+    }
+    cycleRunning = true;
+    try {
+        await fetchParseSave();
+    }
+    finally {
+        cycleRunning = false;
     }
 }
 /**
@@ -141,6 +162,13 @@ function areSchedulesEqual(a, b) {
         a.address.queue !== b.address.queue) {
         return false;
     }
+    // An emergency outage starting, ending or getting a new restoration time is worth a notification
+    const outageA = a.currentOutage;
+    const outageB = b.currentOutage;
+    if (!!outageA !== !!outageB ||
+        outageA?.text !== outageB?.text) {
+        return false;
+    }
     // Compare periods
     if (a.periods.length !== b.periods.length) {
         return false;
@@ -162,12 +190,12 @@ function areSchedulesEqual(a, b) {
 }
 function bootstrap() {
     logger_1.logger.info(`Starting DTEK Scraper v${package_json_1.default.version}`);
-    const schedule = node_cron_1.default.schedule(config_1.config.cronPattern, () => void fetchParseSave(), {
+    const schedule = node_cron_1.default.schedule(config_1.config.cronPattern, () => void runCycle(), {
         timezone: config_1.config.timezone,
     });
     logger_1.logger.info(`Scheduler ready with pattern "${config_1.config.cronPattern}"`);
     logger_1.logger.info(`Results will be stored at ${config_1.config.storagePath}`);
-    void fetchParseSave();
+    void runCycle();
     process.on("SIGINT", async () => {
         logger_1.logger.info("Received SIGINT. Shutting down scheduler...");
         schedule.stop();

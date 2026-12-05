@@ -37,6 +37,20 @@ export class TelegramService {
     }
 
 
+    // Outage happening right now (emergency works): the schedule does not apply until it ends
+    const outage = schedule.currentOutage;
+    if (outage) {
+      lines.push("🚨 <b>Зараз світла немає</b>");
+      if (outage.reason || outage.start || outage.end) {
+        if (outage.reason) lines.push(`⚠️ <b>Причина:</b> ${this.escape(outage.reason)}`);
+        if (outage.start) lines.push(`⏱️ <b>Початок:</b> ${this.escape(outage.start)}`);
+        if (outage.end) lines.push(`🔋 <b>Орієнтовне відновлення:</b> ${this.escape(outage.end)}`);
+      } else {
+        lines.push(this.escape(outage.text));
+      }
+      lines.push("");
+    }
+
     // Update date
     if (schedule.updateDate) {
       lines.push(`📅 <b>Оновлено:</b> ${schedule.updateDate}`);
@@ -76,6 +90,10 @@ export class TelegramService {
     }
 
     return lines.join("\n");
+  }
+
+  private escape(text: string): string {
+    return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   }
 
   /**

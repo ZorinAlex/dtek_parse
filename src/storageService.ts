@@ -17,7 +17,11 @@ export class StorageService {
     if (data.updateDate) {
       cleanData.updateDate = data.updateDate;
     }
-    
+
+    if (data.currentOutage) {
+      cleanData.currentOutage = data.currentOutage;
+    }
+
     await fs.writeJSON(this.storagePath, cleanData, { spaces: 2 });
     logger.info(`Saved ${data.outages.length} outages to ${this.storagePath}`);
   }

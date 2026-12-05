@@ -91,6 +91,10 @@ USER appuser
 
 VOLUME ["/app/data"]
 
+# Watchtower on the server runs with --label-enable; baking the label into the image
+# keeps auto-updates working even when the container is recreated without it
+LABEL com.centurylinklabs.watchtower.enable="true"
+
 # tini reaps zombie Chromium child processes that node (as PID 1) would leave behind
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "dist/index.js"]

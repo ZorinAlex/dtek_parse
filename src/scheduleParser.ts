@@ -193,6 +193,13 @@ export class ScheduleParser {
       return undefined;
     }
 
+    // Without a confirmed outage the same block shows a generic hint
+    // ("Якщо в даний момент у вас відсутнє світло, імовірно виникла аварійна ситуація...")
+    if (!/відсутня електроенергія|Причина:/i.test(text)) {
+      logger.debug(`#showCurOutage has no confirmed outage: ${text.slice(0, 100)}`);
+      return undefined;
+    }
+
     const pick = (pattern: RegExp): string | undefined =>
       text.match(pattern)?.[1]?.trim() || undefined;
 

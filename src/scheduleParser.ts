@@ -207,6 +207,12 @@ export class ScheduleParser {
     const reason = pick(/Причина:\s*(.+?)(?=\s*Час початку|\s*Орієнтовний|$)/);
     const start = pick(/Час початку\s*[–-]\s*(.+?)(?=\s*Орієнтовний|$)/);
     const end = pick(/відновлення електроенергії\s*[–-]\s*(.+?)$/);
+    // Only emergencies add information: stabilization outages are already in the schedule we send
+    if (!/аварійн|екстрен/i.test(reason ?? text)) {
+      logger.info(`Current outage is not an emergency, skipping: ${reason ?? text.slice(0, 100)}`);
+      return undefined;
+    }
+
     if (reason) outage.reason = reason;
     if (start) outage.start = start;
     if (end) outage.end = end;

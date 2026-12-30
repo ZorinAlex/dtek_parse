@@ -36,6 +36,10 @@ export class TelegramService {
       lines.push(`📍 ${addr.queue}\n`);
     }
 
+    if (schedule.source === "fallback") {
+      lines.push("⚠️ <b>Офіційні графіки не діють, дані взято з агрегатора</b>\n");
+    }
+
 
     // Outage happening right now (emergency works): the schedule does not apply until it ends
     const outage = schedule.currentOutage;

@@ -38,11 +38,15 @@ export interface AppConfig {
   userAgent: string;
   maxRetries: number;
   retryDelayMs: number;
+  fallbackUrl: string;
+  fallbackGroup?: string;
   telegram?: {
     botToken: string;
     chatId: string;
   };
 }
+
+const fallbackGroup = process.env.FALLBACK_GROUP?.trim();
 
 const telegramBotToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
 const telegramChatId = process.env.TELEGRAM_CHAT_ID?.trim();
@@ -63,6 +67,11 @@ export const config: AppConfig = {
   userAgent:
     process.env.USER_AGENT?.trim() ??
     "Mozilla/5.0 (compatible; DtekScraper/1.0; +https://github.com/)",
+  // Alternative schedule source, used when the official page has no schedule; empty disables it
+  fallbackUrl:
+    process.env.FALLBACK_URL?.trim() ??
+    "https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/kyiv-region.json",
+  ...(fallbackGroup ? { fallbackGroup } : {}),
   ...(telegramBotToken && telegramChatId
     ? {
         telegram: {

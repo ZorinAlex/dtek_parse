@@ -213,6 +213,14 @@ export class DataReader {
     if (this.data.currentOutage) {
       result.currentOutage = this.data.currentOutage;
     }
+
+    if (this.data.source) {
+      result.source = this.data.source;
+    }
+
+    if (this.data.notice) {
+      result.notice = this.data.notice;
+    }
     
     return result;
   }

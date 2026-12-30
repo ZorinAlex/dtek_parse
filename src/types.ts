@@ -35,6 +35,8 @@ export interface PersistedSchedules {
   };
   outages: NormalizedOutage[];
   currentOutage?: CurrentOutage;
+  source?: "fallback"; // Set when the schedule came from the alternative source
+  notice?: string; // Warning text published by the alternative source
 }
 
 export interface MergedOutagePeriod {
@@ -54,5 +56,7 @@ export interface ProcessedSchedule {
   };
   periods: MergedOutagePeriod[];
   currentOutage?: CurrentOutage;
+  source?: "fallback"; // Set when the schedule came from the alternative source
+  notice?: string; // Warning text published by the alternative source
 }
 

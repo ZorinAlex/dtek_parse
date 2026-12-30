@@ -9,6 +9,7 @@
     "dev": "ts-node src/index.ts",
     "test:reader": "ts-node src/test-reader.ts",
     "test:telegram": "ts-node src/test-telegram.ts",
+    "test:fallback": "ts-node src/test-fallback.ts",
     "release": "node scripts/release.js"
   },
   "keywords": [],

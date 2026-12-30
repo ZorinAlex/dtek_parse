@@ -22,6 +22,14 @@ export class StorageService {
       cleanData.currentOutage = data.currentOutage;
     }
 
+    if (data.source) {
+      cleanData.source = data.source;
+    }
+
+    if (data.notice) {
+      cleanData.notice = data.notice;
+    }
+
     await fs.writeJSON(this.storagePath, cleanData, { spaces: 2 });
     logger.info(`Saved ${data.outages.length} outages to ${this.storagePath}`);
   }
